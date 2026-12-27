@@ -67,4 +67,4 @@ python3 tools/verify_firmware.py <file>   # 芯片 0x0009 / 魔数 0xE9 / 段不
 - `Build`：主机编译 / 门禁 / 打包命令裸退出码（无 ESP-IDF 时显式写 `Unverified: real ESP-IDF hardware build`）
 - `Host tests`：`./tools/run_ci.sh` 与 C 回放单测结果
 - `Simulator / Preview`：本地浏览器预览与截图核验结果
-- `Device / Unverified`：真机烧录、IPS/TN 实屏、音频、X+Y 退出是否实测（未测必须列为 `Unverified`）
+- `Device / Unverified`：真机烧录、IPS/TN 实屏、音频、F1+F2 退出是否实测（未测必须列为 `Unverified`）

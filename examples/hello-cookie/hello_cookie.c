@@ -1,4 +1,4 @@
-#include "../../templates/starter-m1/play.h"
+#include "play.h"
 #include <stdio.h>
 
 /*

@@ -118,11 +118,12 @@ fi
 
 mkdir -p "${CACHE_DIR}"
 if [[ -n "${SOURCE_OVERRIDE}" ]]; then
-  # 保留原工程文件干净：复制到临时构建工作副本再覆写 main/play.c
-  WORK_PROJ="${CACHE_DIR}/_proj"
-  rm -rf "${WORK_PROJ}"
-  mkdir -p "${WORK_PROJ}"
-  cp -R "${PROJECT_DIR}/." "${WORK_PROJ}/"
+  # 与 templates/starter-m1 同为 2 层深度，确保 ../../../firmware/bsp 与 ../../firmware/partitions/... 正确解析
+  WORK_PROJ="${REPO_ROOT}/.aicookie/work-${PROFILE}-${SLUG}"
+  if [[ ! -f "${WORK_PROJ}/CMakeLists.txt" ]]; then
+    mkdir -p "${WORK_PROJ}"
+    cp -R "${PROJECT_DIR}/." "${WORK_PROJ}/"
+  fi
   cp "${SOURCE_OVERRIDE}" "${WORK_PROJ}/main/play.c"
   BUILD_PROJ="${WORK_PROJ}"
 else
