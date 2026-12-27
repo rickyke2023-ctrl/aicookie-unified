@@ -3,11 +3,12 @@
 
 检查项：
 1. 关键目录与入口文件完整性；
-2. Markdown 相对链接死链检查；
-3. 敏感信息正则（GitHub Token / AWS Key / sk- / 授权码 / 私钥头 / 手机号）；
-4. Git 冲突标记（<<<<<<< / ======= / >>>>>>>）；
-5. 统一术语禁用词扫描（对外统一叫「玩法」，拦截两个已禁用旧词；支持严格行内 `check_repo:allow-term` 豁免）；
-6. Shell 脚本 macOS Bash 3.2 `set -u` 变量边界风险（`$var` 紧贴非 ASCII 字符）。
+2. 禁止仓内提交 `.bin` / `.elf` 编译产物；`docs/reference/` 仅允许 `.md` 纯文本档案；
+3. Markdown 相对链接死链检查（剥离行内反引号、强制解析结果落在仓库根内防逃逸）；
+4. 敏感信息正则（含代码块内部：GitHub Token / AWS Key / sk- / 授权码 / 私钥头 / 手机号）；
+5. Git 冲突标记（<<<<<<< / ======= / >>>>>>>）；
+6. 统一术语禁用词扫描（支持严格行内 `check_repo:allow-term` 豁免）；
+7. Shell 脚本 macOS Bash 3.2 `set -u` 变量边界风险（`$var` 紧贴非 ASCII 字符）。
 """
 
 from __future__ import annotations
@@ -50,9 +51,12 @@ TEXT_SUFFIXES = {
     ".yml",
 }
 
+BANNED_BINARY_SUFFIXES = {".bin", ".elf"}
+
 REQUIRED_PATHS = (
     "AGENTS.zh_CN.md",
     "AGENTS.md",
+    "CLAUDE.md",
     "README.md",
     "skills",
     "firmware/bsp",
@@ -66,7 +70,6 @@ REQUIRED_PATHS = (
     "tests",
 )
 
-# 使用 Unicode 转义保存禁用词，避免脚本自身命中扫描
 FORBIDDEN_TERMS = (
     ("\u4f5c\u54c1", "请统一改用「玩法」"),
     ("\u69fd", "请统一改用「玩法位 / 分区位 / 构建目录」"),
@@ -82,6 +85,7 @@ SECRET_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 )
 
 CONFLICT_RE = re.compile(r"^(?:<{7}|={7}|>{7})(?:\s|$)")
+INLINE_CODE_RE = re.compile(r"`[^`]*`")
 MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 SHELL_UNBRACED_RE = re.compile(r"(?<!\\)\$([A-Za-z_][A-Za-z0-9_]*)([^\x00-\x7f])")
 
@@ -96,7 +100,6 @@ def iter_repo_files(root: Path) -> List[Path]:
         rel = p.relative_to(root)
         if any(part in SKIP_DIRS for part in rel.parts):
             continue
-        # 不扫描 .agents/skills 软链内部（避免与 skills/ 重复）
         if len(rel.parts) >= 2 and rel.parts[0] == ".agents" and rel.parts[1] == "skills":
             continue
         if p.is_file() and not p.is_symlink():
@@ -114,6 +117,7 @@ def check_structure(root: Path) -> List[str]:
 
 def check_markdown_links(root: Path, md_file: Path, text: str) -> List[str]:
     issues: List[str] = []
+    root_resolved = root.resolve()
     in_fence = False
     for lineno, line in enumerate(text.splitlines(), 1):
         stripped = line.lstrip()
@@ -122,7 +126,8 @@ def check_markdown_links(root: Path, md_file: Path, text: str) -> List[str]:
             continue
         if in_fence:
             continue
-        for raw_target in MD_LINK_RE.findall(line):
+        cleaned = INLINE_CODE_RE.sub("", line)
+        for raw_target in MD_LINK_RE.findall(cleaned):
             target = raw_target.strip("<>")
             if not target or target.startswith(("#", "http://", "https://", "mailto:", "file://", "data:")):
                 continue
@@ -130,8 +135,13 @@ def check_markdown_links(root: Path, md_file: Path, text: str) -> List[str]:
             if not path_part:
                 continue
             resolved = (md_file.parent / path_part).resolve()
+            rel = md_file.relative_to(root)
+            try:
+                resolved.relative_to(root_resolved)
+            except ValueError:
+                issues.append(f"[LINK] {rel}:{lineno}: 链接越出仓库根目录 -> {target}")
+                continue
             if not resolved.exists():
-                rel = md_file.relative_to(root)
                 issues.append(f"[LINK] {rel}:{lineno}: 死链 -> {target}")
     return issues
 
@@ -142,10 +152,22 @@ def check_repo(root: Path, *, check_structure_flag: bool = True) -> Tuple[int, L
         issues.extend(check_structure(root))
 
     for f in iter_repo_files(root):
-        if f.suffix.lower() not in TEXT_SUFFIXES:
-            continue
         rel = f.relative_to(root)
         rel_posix = rel.as_posix()
+
+        # 禁收 .bin / .elf 二进制产物
+        if f.suffix.lower() in BANNED_BINARY_SUFFIXES:
+            issues.append(f"[BINARY] {rel_posix}: 禁止向仓库提交 {f.suffix.lower()} 编译产物")
+            continue
+
+        # docs/reference/ 仅允许 .md 纯文本档案
+        if len(rel.parts) >= 2 and rel.parts[0] == "docs" and rel.parts[1] == "reference":
+            if f.suffix.lower() != ".md":
+                issues.append(f"[ARCHIVE] {rel_posix}: docs/reference/ 仅允许提交 .md 纯文本档案")
+                continue
+
+        if f.suffix.lower() not in TEXT_SUFFIXES:
+            continue
         try:
             text = f.read_text(encoding="utf-8")
         except UnicodeDecodeError:
@@ -154,29 +176,25 @@ def check_repo(root: Path, *, check_structure_flag: bool = True) -> Tuple[int, L
         is_test_file = rel.parts[0] == "tests"
         is_self = rel_posix == "tools/check_repo.py"
 
-        # 1. Markdown 死链
         if f.suffix.lower() == ".md":
             issues.extend(check_markdown_links(root, f, text))
 
         for lineno, line in enumerate(text.splitlines(), 1):
             stripped = line.lstrip()
-            # 2. Git 冲突标记（跳过测试夹具本身）
+
             if not is_test_file and not is_self and CONFLICT_RE.match(line):
                 issues.append(f"[CONFLICT] {rel_posix}:{lineno}: 残留 Git 冲突标记")
 
-            # 3. 敏感信息正则（含代码块内部；跳过测试夹具本身）
             if not is_test_file and not is_self and "check_repo:allow-secret" not in line:
                 for label, pattern in SECRET_PATTERNS:
                     if pattern.search(line):
                         issues.append(f"[SECRET] {rel_posix}:{lineno}: 疑似敏感信息 ({label})")
 
-            # 4. 禁用词（跳过 tests/ 和脚本自身，支持严格行内注释豁免）
             if not is_test_file and not is_self and "check_repo:allow-term" not in line:
                 for term, hint in FORBIDDEN_TERMS:
                     if term in line:
                         issues.append(f"[TERM] {rel_posix}:{lineno}: 禁用词「{term}」（{hint}）")
 
-            # 5. Shell 脚本 Bash 3.2 set -u 风险
             if f.suffix.lower() == ".sh" and not stripped.startswith("#"):
                 for var, ch in SHELL_UNBRACED_RE.findall(line):
                     issues.append(

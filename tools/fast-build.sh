@@ -2,12 +2,13 @@
 # AICookie M1 增量快速构建入口（对标 ai-passport-idf-lite/tools/fast-build.sh）
 # 特性：复用构建缓存目录 + IDF_CCACHE_ENABLE=1 + 关闭在线组件校验 + 自动串接 verify_firmware.py
 # 兼容 macOS /bin/bash 3.2 (set -u)：所有紧邻非 ASCII 字符的变量一律使用 ${var}
-# 诚实边界：本机无 ESP-IDF 时绝不伪造成功；--check-only 仅验证目录与门禁，正式构建返回 127。
+# 诚实边界：本机无 ESP-IDF 时绝不伪造成功；--check-only 硬验工程结构与工具链，正式构建返回 127。
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_DIR="${REPO_ROOT}/templates/starter-m1"
+SOURCE_OVERRIDE=""
 PROFILE="m1-121-ips"
 MAX_BYTES="2621440"
 CHECK_ONLY=0
@@ -16,11 +17,12 @@ NO_CCACHE=0
 usage() {
   cat <<EOF
 用法: tools/fast-build.sh [选项]
-  --project <dir>     玩法工程目录（默认 templates/starter-m1）
+  --project <dir>     玩法工程目录（默认 templates/starter-m1，必须含 CMakeLists.txt）
+  --source <file>     可选玩法源码文件（覆盖 main/play.c，编译前校验存在）
   --profile <id>      Hardware ID（默认 m1-121-ips，可选 m1-120-tn / m1-120-ips / m1-110-tn）
   --max-bytes <n>     verify_firmware 上限字节数（默认 2621440 = 2.50 MB）
   --no-ccache         禁用 ccache
-  --check-only        仅检查工程结构、profile 与本机工具链状态（不触发 ESP-IDF 编译）
+  --check-only        仅检查工程结构、CMakeLists.txt、profile 与本机工具链状态
   -h, --help          显示帮助
 EOF
 }
@@ -29,6 +31,8 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --project)
       PROJECT_DIR="$2"; shift 2 ;;
+    --source)
+      SOURCE_OVERRIDE="$2"; shift 2 ;;
     --profile)
       PROFILE="$2"; shift 2 ;;
     --max-bytes)
@@ -58,6 +62,16 @@ if [[ ! -d "${PROJECT_DIR}" ]]; then
   exit 2
 fi
 
+if [[ ! -f "${PROJECT_DIR}/CMakeLists.txt" ]]; then
+  printf '工程目录缺少顶层 CMakeLists.txt: %s\n' "${PROJECT_DIR}" >&2
+  exit 2
+fi
+
+if [[ -n "${SOURCE_OVERRIDE}" && ! -f "${SOURCE_OVERRIDE}" ]]; then
+  printf '指定的玩法源码不存在: %s\n' "${SOURCE_OVERRIDE}" >&2
+  exit 2
+fi
+
 if [[ ! -f "${REPO_ROOT}/firmware/bsp/kit.json" ]]; then
   printf '缺失硬件清单: %s/firmware/bsp/kit.json\n' "${REPO_ROOT}" >&2
   exit 2
@@ -78,6 +92,10 @@ fi
 if [[ "${CHECK_ONLY}" -eq 1 ]]; then
   printf 'fast-build check-only:\n'
   printf '  project: %s\n' "${PROJECT_DIR}"
+  printf '  cmake: OK (%s/CMakeLists.txt)\n' "${PROJECT_DIR}"
+  if [[ -n "${SOURCE_OVERRIDE}" ]]; then
+    printf '  source: %s\n' "${SOURCE_OVERRIDE}"
+  fi
   printf '  profile: %s\n' "${PROFILE}"
   printf '  cache_dir: %s\n' "${CACHE_DIR}"
   printf '  max_bytes: %s\n' "${MAX_BYTES}"
@@ -99,23 +117,50 @@ if [[ "${IDF_FOUND}" -eq 0 ]]; then
 fi
 
 mkdir -p "${CACHE_DIR}"
+if [[ -n "${SOURCE_OVERRIDE}" ]]; then
+  # 保留原工程文件干净：复制到临时构建工作副本再覆写 main/play.c
+  WORK_PROJ="${CACHE_DIR}/_proj"
+  rm -rf "${WORK_PROJ}"
+  mkdir -p "${WORK_PROJ}"
+  cp -R "${PROJECT_DIR}/." "${WORK_PROJ}/"
+  cp "${SOURCE_OVERRIDE}" "${WORK_PROJ}/main/play.c"
+  BUILD_PROJ="${WORK_PROJ}"
+else
+  BUILD_PROJ="${PROJECT_DIR}"
+fi
 
 if [[ "${NO_CCACHE}" -eq 0 ]]; then
   export IDF_CCACHE_ENABLE=1
 fi
 
-# managed_components 已就绪时关闭在线组件版本校验，缩短二次构建
-if [[ -d "${PROJECT_DIR}/managed_components" ]]; then
+if [[ -d "${BUILD_PROJ}/managed_components" ]]; then
   export IDF_COMPONENT_CHECK_NEW_VERSION=0
   export IDF_COMPONENT_MANAGER=0
 fi
 
 printf '开始增量构建（profile=%s, cache=%s）...\n' "${PROFILE}" "${CACHE_DIR}"
-idf.py -C "${PROJECT_DIR}" -B "${CACHE_DIR}" -D "AICOOKIE_PROFILE=${PROFILE}" build
+idf.py -C "${BUILD_PROJ}" -B "${CACHE_DIR}" -D "AICOOKIE_PROFILE=${PROFILE}" build
 
-APP_BIN="$(find "${CACHE_DIR}" -maxdepth 1 -name '*.bin' ! -name 'bootloader.bin' ! -name 'partition-table.bin' | head -n 1 || true)"
+# 从 ESP-IDF project_description.json 精确读取 app_bin，排除 ota_data_initial.bin 等干扰产物
+APP_BIN="$(python3 - "${CACHE_DIR}" <<'PY'
+import json, sys
+from pathlib import Path
+cache = Path(sys.argv[1])
+desc_path = cache / "project_description.json"
+if desc_path.is_file():
+    desc = json.loads(desc_path.read_text(encoding="utf-8"))
+    app_bin = desc.get("app_bin", "")
+    if app_bin:
+        cand = cache / app_bin
+        if cand.is_file():
+            print(str(cand))
+            sys.exit(0)
+sys.exit(1)
+PY
+)" || APP_BIN=""
+
 if [[ -z "${APP_BIN}" || ! -f "${APP_BIN}" ]]; then
-  printf '构建结束但未找到应用 .bin 产物（目录: %s）\n' "${CACHE_DIR}" >&2
+  printf '构建结束但未在 project_description.json 中定位到有效应用 .bin（目录: %s）\n' "${CACHE_DIR}" >&2
   exit 1
 fi
 

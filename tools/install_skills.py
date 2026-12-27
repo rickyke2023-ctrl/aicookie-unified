@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """幂等安装并校验跨 AI 框技能相对软链（.agents/skills/<name> -> ../../skills/<name>）。
 
-特性：
-- 仅使用标准库；
-- 防符号链接逃逸（解析目标必须严格落在仓库 skills/ 目录内）；
-- 幂等：重复执行不破坏已正确的链接；
-- Windows 无软链权限时支持优雅降级（默认复制目录并标记来源，或输出直读提示）；
-- --check 模式：仅核验，不改动文件系统，发现漂移返回退出码 1。
+增强安全与一致性保障：
+- 递归校验 skills/<name>/ 下全部子项，拦截任何越出 skills/ 的符号链接；
+- Windows 无软链权限时采用副本降级，且 `--check` 会逐文件核验 SHA-256 漂移；
+- 拦截 `.agents/skills/` 下任何未知文件、目录或异常软链；
+- 幂等执行，不破坏已正确的链接。
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import shutil
 import sys
 from pathlib import Path
-from typing import List, Tuple
+from typing import Dict, List, Tuple
 
 REQUIRED_SKILLS: Tuple[str, ...] = (
     "aicookie-setup",
@@ -56,6 +56,18 @@ def expected_rel_target(skill_name: str) -> str:
     return os.path.join("..", "..", "skills", skill_name)
 
 
+def tree_hashes(directory: Path, *, ignore_names: set[str] | None = None) -> Dict[str, str]:
+    ignore = ignore_names or set()
+    hashes: Dict[str, str] = {}
+    for p in sorted(directory.rglob("*")):
+        rel = p.relative_to(directory).as_posix()
+        if any(part in ignore for part in p.relative_to(directory).parts):
+            continue
+        if p.is_file() and not p.is_symlink():
+            hashes[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return hashes
+
+
 def validate_skill_source(root: Path, skills_dir: Path, name: str) -> List[str]:
     errors: List[str] = []
     src = skills_dir / name
@@ -65,29 +77,42 @@ def validate_skill_source(root: Path, skills_dir: Path, name: str) -> List[str]:
         resolved = src.resolve()
         if not is_within(resolved, skills_dir):
             return [f"安全拦截：skills/{name} 符号链接逃逸出 skills/ ({resolved})"]
-    skill_md = src / "SKILL.md"
-    if not skill_md.is_file():
-        errors.append(f"缺失 SKILL.md: skills/{name}/SKILL.md")
-    elif skill_md.is_symlink() and not is_within(skill_md.resolve(), skills_dir):
-        errors.append(f"安全拦截：skills/{name}/SKILL.md 符号链接逃逸出 skills/")
     if not is_within(src.resolve(), root):
-        errors.append(f"安全拦截：skills/{name} 解析路径越出仓库根目录")
+        return [f"安全拦截：skills/{name} 解析路径越出仓库根目录"]
+    if not (src / "SKILL.md").is_file():
+        errors.append(f"缺失 SKILL.md: skills/{name}/SKILL.md")
+
+    # 递归校验子目录/子文件无越界软链
+    for item in sorted(src.rglob("*")):
+        if item.is_symlink():
+            resolved = item.resolve()
+            if not is_within(resolved, skills_dir):
+                rel = item.relative_to(root).as_posix()
+                errors.append(f"安全拦截：技能内部软链逃逸出 skills/: {rel} -> {resolved}")
+            elif not resolved.exists():
+                rel = item.relative_to(root).as_posix()
+                errors.append(f"技能内部存在悬空软链: {rel}")
     return errors
 
 
 def check_target_link(dest: Path, skills_dir: Path, name: str) -> Tuple[bool, str]:
     rel_expected = expected_rel_target(name)
+    src = skills_dir / name
     if dest.is_symlink():
         raw = os.readlink(dest)
         resolved = (dest.parent / raw).resolve()
         if not is_within(resolved, skills_dir):
             return False, f"逃逸软链: {dest} -> {raw}"
-        if raw != rel_expected and Path(raw).as_posix() != Path(rel_expected).as_posix():
+        if Path(raw).as_posix() != Path(rel_expected).as_posix():
             return False, f"软链目标不规范: {raw}（期望 {rel_expected}）"
         if not (resolved / "SKILL.md").is_file():
             return False, f"悬空软链: {dest} -> {raw}"
         return True, "symlink-ok"
     if dest.is_dir() and (dest / DEGRADED_MARKER).is_file() and (dest / "SKILL.md").is_file():
+        src_map = tree_hashes(src)
+        dst_map = tree_hashes(dest, ignore_names={DEGRADED_MARKER})
+        if src_map != dst_map:
+            return False, f"降级副本内容与 skills/{name} SHA-256 不一致，请重跑 install_skills.py"
         return True, "copy-fallback-ok"
     if dest.exists():
         return False, f"目标已存在但非有效软链或降级副本: {dest}"
@@ -118,9 +143,9 @@ def install_skills(
 
     names = discover_skills(skills_dir)
     if require_required:
-        missing_req = [n for n in REQUIRED_SKILLS if n not in names]
-        for m in missing_req:
-            errors.append(f"缺失必需技能: skills/{m}/SKILL.md")
+        for m in REQUIRED_SKILLS:
+            if m not in names:
+                errors.append(f"缺失必需技能: skills/{m}/SKILL.md")
 
     for name in names:
         src_errs = validate_skill_source(root, skills_dir, name)
@@ -144,7 +169,6 @@ def install_skills(
             continue
 
         agents_skills_dir.mkdir(parents=True, exist_ok=True)
-        # 检查是否存在逃逸但非目录的脏项，安全清理后重建
         if dest.exists() or dest.is_symlink():
             remove_existing(dest)
 
@@ -160,14 +184,13 @@ def install_skills(
             os.symlink(rel_target, dest, target_is_directory=True)
             messages.append(f"LINK .agents/skills/{name} -> {rel_target}")
         except (OSError, NotImplementedError) as exc:
-            # Windows 未开开发者模式时优雅降级
             shutil.copytree(skills_dir / name, dest, symlinks=False)
             (dest / DEGRADED_MARKER).write_text(f"source=skills/{name}\n", encoding="utf-8")
             messages.append(
                 f"COPY .agents/skills/{name} (系统不支持软链: {exc}; 已降级为副本，建议直读 skills/{name}/SKILL.md)"
             )
 
-    # 检测 .agents/skills/ 中是否存在悬空或逃逸的未知软链
+    # 拦截 .agents/skills/ 中任何未知项（文件、目录或异常软链）
     if agents_skills_dir.is_dir():
         for entry in sorted(agents_skills_dir.iterdir()):
             if entry.name in names:
@@ -175,8 +198,12 @@ def install_skills(
             if entry.is_symlink():
                 raw = os.readlink(entry)
                 resolved = (entry.parent / raw).resolve()
-                if not is_within(resolved, skills_dir) or not resolved.exists():
-                    errors.append(f"异常/逃逸残留链接: .agents/skills/{entry.name} -> {raw}")
+                if not is_within(resolved, skills_dir):
+                    errors.append(f"安全拦截：逃逸未知软链 .agents/skills/{entry.name} -> {raw}")
+                else:
+                    errors.append(f"未知残留软链: .agents/skills/{entry.name} -> {raw}")
+            else:
+                errors.append(f"未知残留项（不在权威 skills/ 中）: .agents/skills/{entry.name}")
 
     output = messages + errors
     return (1 if errors else 0), output

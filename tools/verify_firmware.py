@@ -4,14 +4,14 @@
 校验项目：
 1. 支持两种输入形态：
    - 独立应用镜像（app.bin）；
-   - 包含 0x8000 分区表的合并镜像（merged.bin）：自动校验分区表 MD5 与偏移不重叠，
-     并提取首个非 factory 应用分区（或 --partition 指定分区）。
+   - 包含 0x8000 分区表的合并镜像（merged.bin）：校验结构特征、强制存在 MD5 校验项、
+     偏移 >= 0x9000、app 分区 64 KiB 对齐、无重叠，并提取首个非 factory 应用分区。
 2. ESP32 镜像魔数必须为 0xE9。
 3. 芯片 ID 必须为 ESP32-S3（0x0009），拒绝 C3(0x0005)/C5/其他芯片。
-4. 镜像段头完整无截断，且各段 load_addr 地址区间不重叠。
+4. 镜像段头完整无截断（放行 load_addr==0 && data_len==0 合法 MMU 填充段），非零段地址不重叠。
 5. 应用段字节长度 <= 2,621,440 B（2.50 MB，可用 --max-bytes 收紧）。
-6. 校验镜像尾部 XOR 校验和（若存在 ESP-IDF 附加 SHA-256 摘要字节一并校验）。
-7. 可选核对 --expect-sha256 与 --manifest（manifest.json 中 firmware.sha256 / size_bytes）。
+6. 校验镜像尾部 XOR 校验和与可选附加 SHA-256 摘要。
+7. 可选核对 --expect-sha256 与 --manifest（含整数类型安全校验）。
 """
 
 from __future__ import annotations
@@ -43,6 +43,8 @@ MAX_APP_BYTES_DEFAULT = 2_621_440  # 2.50 MB
 MAX_MERGED_BYTES = 16 * 1024 * 1024  # 16 MiB Flash
 PART_TABLE_OFFSET = 0x8000
 PART_TABLE_SIZE = 0x1000
+PART_DATA_MIN_OFFSET = 0x9000
+APP_ALIGN_BYTES = 0x10000  # 64 KiB
 PART_ENTRY_SIZE = 32
 PART_MAGIC = b"\xaa\x50"
 PART_MD5_MAGIC = b"\xeb\xeb"
@@ -99,6 +101,7 @@ def parse_partition_table(data: bytes) -> Tuple[List[PartitionEntry], List[str]]
     table = data[PART_TABLE_OFFSET : PART_TABLE_OFFSET + PART_TABLE_SIZE]
     entries: List[PartitionEntry] = []
     raw_entries = bytearray()
+    seen_md5 = False
 
     for idx in range(0, len(table), PART_ENTRY_SIZE):
         chunk = table[idx : idx + PART_ENTRY_SIZE]
@@ -108,6 +111,7 @@ def parse_partition_table(data: bytes) -> Tuple[List[PartitionEntry], List[str]]
             break
         magic = chunk[:2]
         if magic == PART_MD5_MAGIC:
+            seen_md5 = True
             expected_md5 = chunk[16:32]
             actual_md5 = hashlib.md5(bytes(raw_entries)).digest()
             if expected_md5 != actual_md5:
@@ -136,10 +140,15 @@ def parse_partition_table(data: bytes) -> Tuple[List[PartitionEntry], List[str]]
 
     if not entries and not errors:
         errors.append("0x8000 分区表为空")
+    elif entries and not seen_md5 and not errors:
+        errors.append("0x8000 分区表缺少强制 MD5 校验项（0xEBEB）")
 
-    # 检查分区本身是否重叠或超出 16 MiB
     ordered = sorted(entries, key=lambda e: e.offset)
     for i, cur in enumerate(ordered):
+        if cur.offset < PART_DATA_MIN_OFFSET:
+            errors.append(f"分区 {cur.name} 偏移 {hex(cur.offset)} 非法（必须 >= 0x9000）")
+        if cur.ptype == 0x00 and (cur.offset % APP_ALIGN_BYTES != 0):
+            errors.append(f"app 分区 {cur.name} 偏移 {hex(cur.offset)} 未按 64 KiB（0x10000）对齐")
         if cur.size == 0:
             errors.append(f"分区 {cur.name} 长度为 0")
         if cur.offset + cur.size > MAX_MERGED_BYTES:
@@ -157,10 +166,23 @@ def parse_partition_table(data: bytes) -> Tuple[List[PartitionEntry], List[str]]
 
 
 def is_merged_image(data: bytes) -> bool:
-    return (
-        len(data) >= PART_TABLE_OFFSET + PART_ENTRY_SIZE
-        and data[PART_TABLE_OFFSET : PART_TABLE_OFFSET + 2] == PART_MAGIC
-    )
+    """增强结构判定，降低普通 app.bin 在 0x8000 巧合出现 0xAA50 导致误判的概率。"""
+    if len(data) < PART_TABLE_OFFSET + PART_ENTRY_SIZE:
+        return False
+    first = data[PART_TABLE_OFFSET : PART_TABLE_OFFSET + PART_ENTRY_SIZE]
+    if first[:2] != PART_MAGIC:
+        return False
+    ptype, _subtype, offset, size = struct.unpack_from("<BBII", first, 2)
+    if ptype not in (0x00, 0x01):
+        return False
+    if offset < PART_DATA_MIN_OFFSET or size == 0 or offset + size > MAX_MERGED_BYTES:
+        return False
+    # 若 0x0 处已是合法 ESP32-S3 扩展头且第一条分区表之后不是合法条目/MD5/0xFF，则谨慎视为合并包候选
+    if len(data) >= PART_TABLE_OFFSET + PART_ENTRY_SIZE * 2:
+        nxt_magic = data[PART_TABLE_OFFSET + PART_ENTRY_SIZE : PART_TABLE_OFFSET + PART_ENTRY_SIZE + 2]
+        if nxt_magic not in (PART_MAGIC, PART_MD5_MAGIC, b"\xff\xff"):
+            return False
+    return True
 
 
 def pick_app_partition(
@@ -228,8 +250,12 @@ def parse_esp_image(app: bytes, max_bytes: int) -> Tuple[Dict[str, Any], List[st
             return meta, errors, warnings
         load_addr, data_len = struct.unpack_from("<II", app, pos)
         pos += 8
+        # ESP-IDF 合法的 MMU 页对齐填充段：load_addr == 0 且 data_len == 0
+        if load_addr == 0 and data_len == 0:
+            segments.append(SegmentInfo(idx, 0, 0, pos))
+            continue
         if data_len == 0:
-            errors.append(f"第 {idx} 段长度为 0")
+            errors.append(f"第 {idx} 段长度为 0（load_addr=0x{load_addr:08X}）")
             continue
         if pos + data_len > len(app):
             errors.append(
@@ -242,8 +268,7 @@ def parse_esp_image(app: bytes, max_bytes: int) -> Tuple[Dict[str, Any], List[st
         segments.append(SegmentInfo(idx, load_addr, data_len, pos))
         pos += data_len
 
-    # 检查段地址区间不重叠（允许仅用于填充的 0x00000000 段不报错？严格模式下全部非零段均不能重叠）
-    nonzero_segs = [s for s in segments if s.load_addr != 0]
+    nonzero_segs = [s for s in segments if s.load_addr != 0 and s.data_len > 0]
     nonzero_segs.sort(key=lambda s: s.load_addr)
     for i in range(1, len(nonzero_segs)):
         prev = nonzero_segs[i - 1]
@@ -256,7 +281,6 @@ def parse_esp_image(app: bytes, max_bytes: int) -> Tuple[Dict[str, Any], List[st
                 f"[0x{cur.load_addr:08X}, 0x{cur.load_addr + cur.data_len:08X})"
             )
 
-    # 校验镜像尾部对齐与 XOR 校验字节（ESP-IDF 规范：pad 到 16 字节边界，末字节为校验和）
     pad_total = (pos + 16) & ~15
     checksum_idx = pad_total - 1
     if checksum_idx >= len(app):
@@ -289,14 +313,12 @@ def parse_esp_image(app: bytes, max_bytes: int) -> Tuple[Dict[str, Any], List[st
     elif hash_appended != 0:
         warnings.append(f"未知 hash_appended 标志值: {hash_appended}")
 
-    # 分区提取出来的数据尾部可能有 0xFF 擦除填充；精确长度按 end_offset 检查
     meta["parsed_end"] = end_offset
     if end_offset > max_bytes:
         errors.append(
             f"玩法应用段超限: {end_offset:,} B > 上限 {max_bytes:,} B（超出 {end_offset - max_bytes:,} B）"
         )
     if len(app) > max_bytes:
-        # 如果是独立 app.bin 且文件本身超限也要拒绝
         errors.append(
             f"玩法应用镜像体积超限: {len(app):,} B > 上限 {max_bytes:,} B"
         )
@@ -359,13 +381,9 @@ def verify_firmware(
                     )
                 else:
                     raw_slice = data[part.offset : min(len(data), part.offset + part.size)]
-                    # 若末尾全为 0xFF，仅解析到有效镜像头/尾部，同时保留空镜像检测
                     if not raw_slice or all(b == 0xFF for b in raw_slice):
                         errors.append(f"应用分区 {part.name} 内容为空（全 0xFF）")
                     else:
-                        # 尝试定位实际镜像长度以便精确校验 sha256 与大小（先给 raw_slice 解析）
-                        app_bytes_buf = raw_slice
-                        # 先不因分区空白填充报错，按 parsed_end 判断
                         meta_tmp, parse_errs, parse_warns = parse_esp_image(
                             raw_slice, max_bytes=max(len(raw_slice), max_bytes)
                         )
@@ -391,14 +409,9 @@ def verify_firmware(
         "parsed_end": 0,
     }
     if app_bytes_buf and not (mode == "merged" and errors and extracted_partition is None):
-        if mode == "merged" and app_bytes_buf:
-            meta, parse_errs, parse_warns = parse_esp_image(app_bytes_buf, max_bytes=max_bytes)
-            errors.extend(parse_errs)
-            warnings.extend(parse_warns)
-        elif mode == "app":
-            meta, parse_errs, parse_warns = parse_esp_image(app_bytes_buf, max_bytes=max_bytes)
-            errors.extend(parse_errs)
-            warnings.extend(parse_warns)
+        meta, parse_errs, parse_warns = parse_esp_image(app_bytes_buf, max_bytes=max_bytes)
+        errors.extend(parse_errs)
+        warnings.extend(parse_warns)
 
     app_sha = sha256_hex(app_bytes_buf) if app_bytes_buf else ""
 
@@ -419,22 +432,26 @@ def verify_firmware(
                 errors.append(f"manifest JSON 解析失败: {exc}")
             else:
                 fw = manifest.get("firmware") or {}
-                m_sha = str(fw.get("sha256", "")).strip().lower()
-                m_size = fw.get("size_bytes")
-                if not m_sha:
-                    errors.append("manifest 缺少 firmware.sha256")
-                elif m_sha != file_sha and m_sha != app_sha:
-                    errors.append(
-                        f"manifest firmware.sha256 不一致（manifest={m_sha}, file={file_sha}, app={app_sha}）"
-                    )
-                if m_size is None:
-                    errors.append("manifest 缺少 firmware.size_bytes")
-                elif int(m_size) not in (len(data), len(app_bytes_buf)):
-                    errors.append(
-                        f"manifest firmware.size_bytes 不一致（manifest={m_size}, file={len(data)}, app={len(app_bytes_buf)}）"
-                    )
+                if not isinstance(fw, dict):
+                    errors.append("manifest firmware 须为对象")
+                else:
+                    m_sha = str(fw.get("sha256", "")).strip().lower()
+                    m_size = fw.get("size_bytes")
+                    if not m_sha:
+                        errors.append("manifest 缺少 firmware.sha256")
+                    elif m_sha != file_sha and m_sha != app_sha:
+                        errors.append(
+                            f"manifest firmware.sha256 不一致（manifest={m_sha}, file={file_sha}, app={app_sha}）"
+                        )
+                    if m_size is None:
+                        errors.append("manifest 缺少 firmware.size_bytes")
+                    elif isinstance(m_size, bool) or not isinstance(m_size, int):
+                        errors.append(f"manifest firmware.size_bytes 须为整数（当前 {m_size!r}）")
+                    elif m_size not in (len(data), len(app_bytes_buf)):
+                        errors.append(
+                            f"manifest firmware.size_bytes 不一致（manifest={m_size}, file={len(data)}, app={len(app_bytes_buf)}）"
+                        )
 
-    # 去重错误信息（保持顺序）
     dedup_errors: List[str] = list(dict.fromkeys(errors))
     return VerifyResult(
         ok=len(dedup_errors) == 0,

@@ -21,6 +21,49 @@ class SimulatorTests(unittest.TestCase):
         ok, summary, errs = validate_simulator_manifest(ROOT / "examples" / "hello-cookie" / "play.meta.json")
         self.assertTrue(ok, errs)
         self.assertEqual(summary["id"], "hello-cookie")
+        self.assertFalse(summary["has_firmware_block"])
+
+    def test_validate_app_vs_merged_size_contracts(self) -> None:
+        base = json.loads((ROOT / "examples" / "hello-cookie" / "play.meta.json").read_text(encoding="utf-8"))
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "m.json"
+
+            # merged: 总包 4.3 MB (<=16 MiB)，提取应用段 262 KB (<=2.50 MB) -> PASS
+            m_ok = dict(base)
+            m_ok["firmware"] = {
+                "chip_id": "0x0009",
+                "mode": "merged",
+                "size_bytes": 4_325_376,
+                "app_bytes": 262_160,
+                "sha256": "0" * 64,
+                "app_sha256": "1" * 64,
+            }
+            p.write_text(json.dumps(m_ok, ensure_ascii=False), encoding="utf-8")
+            self.assertTrue(validate_simulator_manifest(p)[0])
+
+            # app: 总包 4.3 MB (>2.50 MB) -> FAIL
+            a_bad = dict(base)
+            a_bad["firmware"] = {
+                "chip_id": "0x0009",
+                "mode": "app",
+                "size_bytes": 4_325_376,
+                "sha256": "0" * 64,
+            }
+            p.write_text(json.dumps(a_bad, ensure_ascii=False), encoding="utf-8")
+            self.assertFalse(validate_simulator_manifest(p)[0])
+
+            # merged: app_bytes > 2.50 MB -> FAIL
+            m_bad = dict(base)
+            m_bad["firmware"] = {
+                "chip_id": "0x0009",
+                "mode": "merged",
+                "size_bytes": 4_325_376,
+                "app_bytes": 2_700_000,
+                "sha256": "0" * 64,
+                "app_sha256": "1" * 64,
+            }
+            p.write_text(json.dumps(m_bad, ensure_ascii=False), encoding="utf-8")
+            self.assertFalse(validate_simulator_manifest(p)[0])
 
     def test_validate_rejects_bad_chip_and_board(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -38,7 +81,7 @@ class SimulatorTests(unittest.TestCase):
                         "description": "正常描述",
                         "instructions": "按 A 键操作",
                         "changelog": "初始版本",
-                        "firmware": {"chip_id": "0x0005", "size_bytes": 100, "sha256": "abc"},
+                        "firmware": {"chip_id": "0x0005", "mode": "app", "size_bytes": 100, "sha256": "abc"},
                     },
                     ensure_ascii=False,
                 ),

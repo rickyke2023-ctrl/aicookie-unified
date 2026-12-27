@@ -42,9 +42,9 @@ python3 publisher/build_package.py --help
 | [`skills/`](skills/README.md) | 5 套核心中文技能 + `plays-archive` 纯文本归档规范 |
 | [`firmware/bsp/`](firmware/bsp/README.md) | `WLX-TMDCJ-M1 V1.1` 引脚、JD9853 IPS/TN、11 键与分区表基线 |
 | [`templates/starter-m1/`](templates/starter-m1/README.md) | 整合 Workshop M1 基线与 PR #1 五项 P0 修复思想的玩法模板 |
-| [`examples/hello-cookie/`](examples/hello-cookie/README.md) | 真实可编译运行的示例玩法（像素时钟 + A/B/方向键 + 3:4 封面） |
+| [`examples/hello-cookie/`](examples/hello-cookie/README.md) | 真实可编译运行的示例玩法（像素时钟 + A/B/方向键 + 4:3 封面） |
 | [`simulator/`](simulator/README.md) | 零依赖本地浏览器预览器与 `manifest` 契约校验 |
-| [`publisher/`](publisher/README.md) | 标准发布包 `manifest.json` 生成与校验 CLI（兼容 `board_compat` / `min_launcher_ver` / SHA-256 / 3:4 封面） |
+| [`publisher/`](publisher/README.md) | 标准发布包 `manifest.json` 生成与校验 CLI（兼容 `board_compat` / `min_launcher_ver` / SHA-256 / 4:3 封面） |
 | [`tools/`](tools/) | 技能安装器、三道强门禁、`fast-build.sh`、`run_ci.sh` |
 | [`docs/2026-12-28-旧9仓整合统一方案与迁移对照表.md`](docs/2026-12-28-旧9仓整合统一方案与迁移对照表.md) | **周一与陈超开会拍板专用**：9 仓逐一去留、公私边界、PR #1 状态与迁移步骤 |
 | [`docs/reference/`](docs/reference/README.md) | 纯文本玩法经验库飞轮与首篇档案 `demo-pixel-clock` |

@@ -8,5 +8,5 @@
 | [`aicookie-develop`](aicookie-develop/SKILL.md) | 新建或续改玩法源码、11 键映射、显示与字库安全 | `check_glyphs.py`、Host C11 编译与回放 |
 | [`aicookie-build`](aicookie-build/SKILL.md) | 本地增量编译与 `0xE9` / `0x0009` / `≤2.50 MB` 镜像强校验 | `fast-build.sh`、`verify_firmware.py` |
 | [`aicookie-preview`](aicookie-preview/SKILL.md) | 本地浏览器预览器启动、双开防冲突、超时保护与交互截图 | `simulator/serve.py`、`templates/starter-m1/host_runner.py` |
-| [`aicookie-publish`](aicookie-publish/SKILL.md) | 生成并校验标准发布包 `manifest.json`、3:4 封面与玩家向文案 | `publisher/build_package.py` |
+| [`aicookie-publish`](aicookie-publish/SKILL.md) | 生成并校验标准发布包 `manifest.json`、4:3 封面与玩家向文案 | `publisher/build_package.py` |
 | [`plays-archive`](plays-archive/SKILL.md) | 发布后沉淀纯文本玩法档案至 `docs/reference/`（不含 `.bin` 与封面） | `check_repo.py` |

@@ -119,7 +119,7 @@ def make_handler(manifest_path: Path):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="启动 AICookie 本地浏览器预览与模拟器")
     parser.add_argument("--host", default="127.0.0.1", help="监听地址")
-    parser.add_argument("--port", type=int, default=8765, help="监听端口（0 为自动分配空闲端口）")
+    parser.add_argument("--port", type=int, default=8765, help="监听端口（0 为由 OS 原子分配空闲端口）")
     parser.add_argument(
         "--manifest",
         type=Path,
@@ -129,13 +129,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        port = find_free_port(args.host) if args.port == 0 else args.port
-        server = ExclusiveSimServer((args.host, port), make_handler(args.manifest.resolve()))
+        server = ExclusiveSimServer((args.host, args.port), make_handler(args.manifest.resolve()))
+        bound_port = server.server_address[1]
     except OSError as exc:
         print(f"端口不可用（{args.host}:{args.port}）：{exc}", file=sys.stderr)
         return 2
 
-    print(f"AICookie Simulator 已启动: http://{args.host}:{port}/", flush=True)
+    print(f"AICookie Simulator 已启动: http://{args.host}:{bound_port}/", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

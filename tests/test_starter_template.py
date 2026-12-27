@@ -3,9 +3,11 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -22,6 +24,33 @@ SPEC.loader.exec_module(host_runner)
 
 
 class StarterTemplateTests(unittest.TestCase):
+    def test_esp_idf_project_skeleton_and_include_path(self) -> None:
+        starter = ROOT / "templates" / "starter-m1"
+        self.assertTrue((starter / "CMakeLists.txt").is_file())
+        self.assertTrue((starter / "sdkconfig.defaults").is_file())
+        self.assertTrue((starter / "main" / "app_main.c").is_file())
+        main_cmake = (starter / "main" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("../../../firmware/bsp", main_cmake)
+        self.assertTrue((starter / "main" / "../../../firmware/bsp").resolve().is_dir())
+
+    def test_fast_build_requires_cmake_and_start_bin_validates_source_arg(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bad_proj = subprocess.run(
+                ["/bin/bash", str(ROOT / "tools" / "fast-build.sh"), "--project", td, "--check-only"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(bad_proj.returncode, 2)
+            self.assertIn("CMakeLists.txt", bad_proj.stderr)
+
+        bad_src = subprocess.run(
+            ["/bin/bash", str(ROOT / "templates" / "starter-m1" / "start.sh"), "bin", "/no/such/play.c"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(bad_src.returncode, 0)
+        self.assertIn("不存在", bad_src.stderr)
+
     def test_bash32_fetch_failure_shows_friendly_error(self) -> None:
         env = os.environ.copy()
         env["AICOOKIE_FAKE_FETCH_STATUS"] = "000"
@@ -53,31 +82,65 @@ class StarterTemplateTests(unittest.TestCase):
             host_runner.apply_exclusive_port_option(fake_sock)
         fake_sock.setsockopt.assert_called_once_with(socket.SOL_SOCKET, 999, 1)
 
-    def test_http_meta_and_504_endpoint(self) -> None:
+    @unittest.skipUnless(shutil.which("cc"), "缺少主机 C 编译器 cc")
+    def test_real_c_compile_frame_lines_query_and_html_escape(self) -> None:
+        starter_dir = ROOT / "templates" / "starter-m1"
+        src = ROOT / "examples" / "hello-cookie" / "hello_cookie.c"
+        with tempfile.TemporaryDirectory() as td:
+            exe = host_runner.compile_play_source(src, starter_dir, Path(td))
+            session = host_runner.CompiledPlaySession(exe, timeout=2.0)
+            meta = host_runner.compute_source_meta(src, ROOT, host_cc_ready=True)
+            # 验证 HTML 转义防 XSS
+            meta["play_name"] = '<script>alert("x")</script>.c'
+
+            srv = host_runner.ExclusiveHTTPServer(
+                ("127.0.0.1", 0),
+                host_runner.make_handler(
+                    meta,
+                    starter_dir / "preview_ui",
+                    lambda mask: session.step(pressed_mask=mask),
+                ),
+            )
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3) as resp:
+                    html = resp.read().decode("utf-8")
+                    self.assertNotIn("<script>alert", html)
+                    self.assertIn("&lt;script&gt;", html)
+                    self.assertIn("出包说明（M1）", html)
+
+                # 首帧：已暂停
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/frame", timeout=3) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(payload["ok"])
+                    self.assertIn("已暂停", " ".join(payload["lines"]))
+
+                # 按 A 键（带 ?pressed=A 查询参数）：切至运行中
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/frame?pressed=A", timeout=3) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(payload["ok"])
+                    self.assertIn("运行中", " ".join(payload["lines"]))
+            finally:
+                session.close()
+                srv.shutdown()
+                srv.server_close()
+
+    def test_http_504_endpoint(self) -> None:
         meta = host_runner.compute_source_meta(ROOT / "templates" / "starter-m1" / "main" / "play.c", ROOT)
 
-        def hanging_provider() -> str:
+        def hanging_provider(_mask: int) -> list[str]:
             raise host_runner.FrameTimeoutError("单帧响应超过 3.0s")
 
-        port = host_runner.find_free_port()
         srv = host_runner.ExclusiveHTTPServer(
-            ("127.0.0.1", port),
+            ("127.0.0.1", 0),
             host_runner.make_handler(meta, ROOT / "templates" / "starter-m1" / "preview_ui", hanging_provider),
         )
+        port = srv.server_address[1]
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/meta", timeout=3) as resp:
-                self.assertEqual(resp.status, 200)
-                got = json.loads(resp.read().decode("utf-8"))
-                self.assertEqual(got["play_name"], "play.c")
-                self.assertEqual(len(got["sha8"]), 8)
-
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=3) as resp:
-                html = resp.read().decode("utf-8")
-                self.assertIn("出包说明（M1）", html)
-                self.assertIn(got["sha8"], html)
-
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/frame", timeout=3)
             self.assertEqual(ctx.exception.code, 504)

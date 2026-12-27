@@ -58,15 +58,17 @@ def build_partition_table(
     entries: List[Tuple[str, int, int, int, int]],
     *,
     corrupt_md5: bool = False,
+    include_md5: bool = True,
 ) -> bytes:
     raw = bytearray()
     for name, ptype, subtype, offset, size in entries:
         label = name.encode("ascii")[:16].ljust(16, b"\x00")
         raw.extend(struct.pack("<2sBBII16sI", b"\xaa\x50", ptype, subtype, offset, size, label, 0))
-    md5 = hashlib.md5(bytes(raw)).digest()
-    if corrupt_md5:
-        md5 = bytes([md5[0] ^ 0xFF]) + md5[1:]
-    raw.extend(b"\xeb\xeb" + b"\xff" * 14 + md5)
+    if include_md5:
+        md5 = hashlib.md5(bytes(raw)).digest()
+        if corrupt_md5:
+            md5 = bytes([md5[0] ^ 0xFF]) + md5[1:]
+        raw.extend(b"\xeb\xeb" + b"\xff" * 14 + md5)
     return bytes(raw).ljust(0x1000, b"\xff")
 
 
@@ -75,27 +77,35 @@ def build_merged_image(
     factory_img: Optional[bytes] = None,
     game0_img: Optional[bytes] = None,
     corrupt_md5: bool = False,
+    include_md5: bool = True,
     include_game0_entry: bool = True,
     overlapping_partitions: bool = False,
+    unaligned_game0: bool = False,
+    low_offset_partition: bool = False,
     total_size: Optional[int] = None,
 ) -> bytes:
     if factory_img is None:
         factory_img = build_esp_image(chip_id=0x0009, segments=[(0x3C000000, b"\x01" * 64)])
 
-    # 使用紧凑测试偏移避免生成多 MB 夹具文件
+    nvs_off = 0x4000 if low_offset_partition else 0x9000
     parts: List[Tuple[str, int, int, int, int]] = [
-        ("nvs", 0x01, 0x02, 0x9000, 0x6000),
+        ("nvs", 0x01, 0x02, nvs_off, 0x6000),
         ("factory", 0x00, 0x00, 0x10000, 0x10000),
     ]
     if include_game0_entry:
-        g0_off = 0x18000 if overlapping_partitions else 0x20000
+        if overlapping_partitions:
+            g0_off = 0x18000
+        elif unaligned_game0:
+            g0_off = 0x21000
+        else:
+            g0_off = 0x20000
         parts.append(("game_0", 0x00, 0x10, g0_off, 0x10000))
     else:
         g0_off = 0x20000
 
     size = total_size if total_size is not None else (0x24000 if (include_game0_entry and game0_img) else 0x20000)
     buf = bytearray(b"\xff" * size)
-    pt = build_partition_table(parts, corrupt_md5=corrupt_md5)
+    pt = build_partition_table(parts, corrupt_md5=corrupt_md5, include_md5=include_md5)
     buf[0x8000 : 0x8000 + len(pt)] = pt
     buf[0x10000 : 0x10000 + len(factory_img)] = factory_img
     if game0_img is not None and g0_off < len(buf):

@@ -13,8 +13,12 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from publisher.build_package import ALLOWED_BOARDS, validate_meta_fields  # noqa: E402
-from tools.verify_firmware import MAX_APP_BYTES_DEFAULT  # noqa: E402
+from publisher.build_package import ALLOWED_BOARDS, parse_strict_int, validate_meta_fields  # noqa: E402
+from tools.verify_firmware import MAX_APP_BYTES_DEFAULT, MAX_MERGED_BYTES  # noqa: E402
+
+
+def _is_hex64(val: Any) -> bool:
+    return isinstance(val, str) and len(val) == 64 and all(c in "0123456789abcdef" for c in val)
 
 
 def validate_simulator_manifest(path: Path) -> Tuple[bool, Dict[str, Any], List[str]]:
@@ -29,7 +33,6 @@ def validate_simulator_manifest(path: Path) -> Tuple[bool, Dict[str, Any], List[
         return False, {}, ["manifest 顶层必须是 JSON 对象"]
 
     errors: List[str] = []
-    # 同时兼容轻量 play.meta.json 与完整 publisher manifest.json
     errors.extend(validate_meta_fields(data))
 
     fw = data.get("firmware")
@@ -40,12 +43,31 @@ def validate_simulator_manifest(path: Path) -> Tuple[bool, Dict[str, Any], List[
             chip = fw.get("chip_id")
             if chip != "0x0009":
                 errors.append(f"仅允许 ESP32-S3 (0x0009)，当前 {chip!r}")
-            size = fw.get("size_bytes")
-            if not isinstance(size, int) or size <= 0 or size > MAX_APP_BYTES_DEFAULT:
-                errors.append(f"firmware.size_bytes 越界（须为 1..{MAX_APP_BYTES_DEFAULT:,}）: {size!r}")
-            sha = str(fw.get("sha256", ""))
-            if len(sha) != 64 or not all(c in "0123456789abcdef" for c in sha):
+            mode = fw.get("mode", "app")
+            if mode not in ("app", "merged"):
+                errors.append(f"firmware.mode 须为 'app' 或 'merged'，当前 {mode!r}")
+
+            size = parse_strict_int(fw.get("size_bytes"))
+            if mode == "app":
+                if size is None or size <= 0 or size > MAX_APP_BYTES_DEFAULT:
+                    errors.append(
+                        f"mode=app 时 firmware.size_bytes 越界（须为 1..{MAX_APP_BYTES_DEFAULT:,}）: {fw.get('size_bytes')!r}"
+                    )
+            elif mode == "merged":
+                if size is None or size <= 0 or size > MAX_MERGED_BYTES:
+                    errors.append(
+                        f"mode=merged 时 firmware.size_bytes 越界（须为 1..{MAX_MERGED_BYTES:,}）: {fw.get('size_bytes')!r}"
+                    )
+                app_bytes = parse_strict_int(fw.get("app_bytes"))
+                if app_bytes is None or app_bytes <= 0 or app_bytes > MAX_APP_BYTES_DEFAULT:
+                    errors.append(
+                        f"mode=merged 时 firmware.app_bytes 越界（须为 1..{MAX_APP_BYTES_DEFAULT:,}）: {fw.get('app_bytes')!r}"
+                    )
+
+            if not _is_hex64(fw.get("sha256")):
                 errors.append("firmware.sha256 须为 64 位小写十六进制字符串")
+            if mode == "merged" and not _is_hex64(fw.get("app_sha256")):
+                errors.append("mode=merged 时 firmware.app_sha256 须为 64 位小写十六进制字符串")
 
     boards = data.get("board_compat") or []
     summary = {

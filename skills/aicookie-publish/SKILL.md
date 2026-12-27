@@ -1,6 +1,6 @@
 ---
 name: aicookie-publish
-description: 使用 publisher/build_package.py 为 AICookie 玩法生成并校验标准发布包（manifest.json、固件 SHA-256、3:4 封面、board_compat、min_launcher_ver 与玩家向说明文案）。当用户准备提交审核、打包分享或排查上架驳回时使用。
+description: 使用 publisher/build_package.py 为 AICookie 玩法生成并校验标准发布包（manifest.json、固件 SHA-256、4:3 封面、board_compat、min_launcher_ver 与玩家向说明文案）。当用户准备提交审核、打包分享或排查上架驳回时使用。
 ---
 
 # aicookie-publish
@@ -12,7 +12,7 @@ description: 使用 publisher/build_package.py 为 AICookie 玩法生成并校�
    - `min_launcher_ver`：最低 Launcher 版本，如 `"1.2.1"`。
    - `firmware`：经 `tools/verify_firmware.py` 校验通过的 `.bin`，附精确 `size_bytes` 与 `sha256`（`≤ 2,621,440 B`）。
 2. **封面硬规则**：
-   - 严格 **3:4 竖版**（PNG / JPEG / WebP，宽×高比例允许误差 ≤ 1%），单图 `≤ 10 MB`。
+   - 严格 **4:3 横版**（PNG / JPEG / WebP，≥ `320×240`，宽×高比例允许误差 ≤ 1.5%），单图 `≤ 2 MB`（对齐现行 AICookie 线上唯一事实源；二期若切换 3:4 海报需三端统一拍板）。
    - **提交前必须亲眼打开封面文件确认不是占位图或「生成中」提示图**。
 3. **文案去工程味纪律（`content_format=2`）**：
    - 拆开三段：`description`（是什么、为什么好玩）、`instructions`（怎么按、怎么退出）、`changelog`（仅本次变更）。
@@ -26,7 +26,7 @@ description: 使用 publisher/build_package.py 为 AICookie 玩法生成并校�
 python3 publisher/build_package.py pack \
   --meta examples/hello-cookie/play.meta.json \
   --firmware /path/to/hello-cookie.bin \
-  --cover examples/hello-cookie/cover-3x4.png \
+  --cover examples/hello-cookie/cover-4x3.png \
   --out dist/hello-cookie-pkg
 
 python3 publisher/build_package.py verify --manifest dist/hello-cookie-pkg/manifest.json

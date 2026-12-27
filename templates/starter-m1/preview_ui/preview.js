@@ -38,9 +38,11 @@
         drawLines(["TIMEOUT 504", "Check loop"], "#ff8787");
         return;
       }
-      const data = await res.json();
-      if (data.ok && Array.isArray(data.lines)) {
-        drawLines(data.lines);
+      const payload = await res.json();
+      if (payload.ok && Array.isArray(payload.lines)) {
+        drawLines(payload.lines);
+      } else {
+        statusEl.textContent = payload.error || "读取画面失败";
       }
     } catch (_) {
       statusEl.textContent = "预览连接已断开，请重启预览服务";

@@ -56,7 +56,13 @@ case "${cmd}" in
     python3 "${SCRIPT_DIR}/host_runner.py" "${src}" "$@"
     ;;
   bin)
-    "${REPO_ROOT}/tools/fast-build.sh" --project "${SCRIPT_DIR}" --max-bytes 2400000
+    if [[ $# -ge 2 && -n "${2}" ]]; then
+      src="${2}"
+      [[ -f "${src}" ]] || fail "指定的玩法源码不存在（${src}）。"
+      "${REPO_ROOT}/tools/fast-build.sh" --project "${SCRIPT_DIR}" --source "${src}" --max-bytes 2400000
+    else
+      "${REPO_ROOT}/tools/fast-build.sh" --project "${SCRIPT_DIR}" --max-bytes 2400000
+    fi
     ;;
   *)
     fail "未知子命令（${cmd}）。支持：check | preview [play.c] | bin"

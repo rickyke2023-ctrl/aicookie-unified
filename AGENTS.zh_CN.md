@@ -17,9 +17,9 @@
 - **目标芯片**：仅允许 **ESP32-S3**（`chip_id = 0x0009`），外挂 **16 MiB Flash**、**8 MiB Octal PSRAM**。C3（`0x0005`）/ C5 一律拒收。
 - **屏幕**：2.8 寸级（2.83" BOE `GV028QVQ-N81` IPS 或 2.8" IVO `C028SN21` TN）**320×240 横屏 SPI**，驱动 **JD9853**，RGB565 大端（高字节先发），40 MHz，**无触摸**。
 - **11 键物理输入（无旋钮）**：
-  - 玩法可用 8 键：上下左右（GPIO6/7/8/9）、A/F4（GPIO5）、B/F3（GPIO4）、辅助 1/2（F1/F2 共用 GPIO3 `ADC1_CH2` 分压，同按 1.5s 请求返回 Launcher）。
+  - 玩法可用 8 键：上下左右（GPIO6/7/8/9）、A/F4（GPIO5）、B/F3（GPIO4）、F1+F2 / 辅助键 1+2（共用 GPIO3 `ADC1_CH2` 分压，同按 1.5s 请求返回 Launcher）。
   - 系统保留 3 键：侧键 1/2 管音量（GPIO0/1）、开关机电源键（GPIO45，玩法严禁绑定）。
-- **扩展与电池**：音频 ES8311（I²C `0x18`，SCL=41/SDA=42；I²S MCLK=16/BCLK=17/WS=18/DOUT=21/DIN=15，PA_EN=44）；三轴加速度计 STK8321（I²C `0x0F`）预留；NFC 仅被动标签（主控不可读）；电池 **750 mAh**（ADC GPIO10，充电检测 GPIO2）。
+- **扩展与电池**：音频 ES8311（I²C `0x18`，SCL=41/SDA=42；I²S MCLK=16/BCLK=17/WS=18/DOUT=21/DIN=15，PA_MUTE=44（功放使能））；三轴加速度计 STK8321（I²C `0x0F`）预留；NFC 仅被动标签（主控不可读）；电池 **750 mAh**（ADC GPIO10，充电检测 GPIO2）。
 - **包体与分区门禁**：单个玩法应用段上限 **`≤ 2.50 MB`（`2,621,440 B`）**（`templates/starter-m1/` 保守预算 `2,400,000 B`）；支持独立 `app.bin` 与包含 `0x8000` 分区表的合并 `.bin` 自动提取首个非 `factory` 应用位（如 `game_0`）。
 - **用词铁律**：对外文案、UI、文档与注释统一叫「**玩法**」，**严禁**出现「作品」「槽」<!-- check_repo:allow-term -->（统一改称「玩法」「玩法位 / 分区位 / 构建目录」）。
 - **安全与隐私底线**：严禁提交密钥、Token、私钥、真实手机号、设备备份或私有 `.bin` 至 Git；禁止把测试模拟或主机回放误报为真机验收通过。
@@ -34,7 +34,7 @@
 | `aicookie-develop` | 新建或续改玩法逻辑、按键、画面与字体 | `skills/aicookie-develop/SKILL.md` |
 | `aicookie-build` | 执行本地增量编译、镜像校验与故障定位 | `skills/aicookie-build/SKILL.md` |
 | `aicookie-preview` | 启动本地浏览器预览/模拟器并核验交互 | `skills/aicookie-preview/SKILL.md` |
-| `aicookie-publish` | 生成与校验发布包 `manifest.json`、3:4 封面与去黑话说明 | `skills/aicookie-publish/SKILL.md` |
+| `aicookie-publish` | 生成与校验发布包 `manifest.json`、4:3 封面与去黑话说明 | `skills/aicookie-publish/SKILL.md` |
 | `plays-archive` | 发布后回流纯文本玩法经验档案至 `docs/reference/` | `skills/plays-archive/SKILL.md` |
 
 ## 3. 按任务加载上下文（路由表）

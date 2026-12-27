@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""AICookie 标准发布包生成与校验 CLI（零第三方强依赖，纯标准库可解析 PNG/JPEG/WebP 尺寸）。"""
+"""AICookie 标准发布包生成与校验 CLI（零第三方强依赖，纯标准库解析 PNG/JPEG/WebP 尺寸）。
+
+封面口径（对齐 AICookie 现行线上唯一事实源）：
+- 默认横版 **4:3**（>= 320x240，<= 2 MiB）。
+固件口径：
+- mode="app"：file size_bytes <= 2,621,440 B（2.50 MB）；
+- mode="merged"：file size_bytes <= 16,777,216 B（16 MiB），提取应用段 app_bytes <= 2,621,440 B。
+"""
 
 from __future__ import annotations
 
@@ -17,15 +24,19 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from tools.verify_firmware import MAX_APP_BYTES_DEFAULT, verify_firmware  # noqa: E402
+from tools.verify_firmware import MAX_APP_BYTES_DEFAULT, MAX_MERGED_BYTES, verify_firmware  # noqa: E402
 
 ALLOWED_BOARDS = {"m1-121-ips", "m1-120-tn", "m1-120-ips", "m1-110-tn"}
 SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+$")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
-MAX_COVER_BYTES = 10 * 1024 * 1024
+MAX_COVER_BYTES = 2 * 1024 * 1024  # 线上口径：<= 2 MB
+MIN_COVER_W = 320
+MIN_COVER_H = 240
+TARGET_ASPECT_RATIO = 4.0 / 3.0
+TARGET_ASPECT_LABEL = "4:3"
 ASPECT_TOLERANCE = 0.015  # 允许 <=1.5% 取整误差
 
-# 玩家向文案禁用底层硬件黑话（对标 AI Passport publisher v1.16.0）
+# 玩家向文案禁用底层硬件黑话
 JARGON_PATTERNS = (
     re.compile(r"\bESP32(?:-S3|-C3|-C5)?\b", re.IGNORECASE),
     re.compile(r"\bES8311\b", re.IGNORECASE),
@@ -36,29 +47,69 @@ JARGON_PATTERNS = (
     re.compile(r"\bPSRAM\b|\bSHA-256\b", re.IGNORECASE),
 )
 
+# JPEG 无长度载荷标记（RST0..RST7, SOI, EOI, TEM）
+JPEG_NO_LEN_MARKERS = {0x01, 0xD8, 0xD9, 0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7}
+JPEG_SOF_MARKERS = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def is_safe_filename(base_dir: Path, raw_name: Any) -> Tuple[Optional[Path], Optional[str]]:
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        return None, "文件名缺失或非字符串"
+    if raw_name in (".", "..") or "/" in raw_name or "\\" in raw_name or Path(raw_name).name != raw_name:
+        return None, f"非法文件名（禁止路径分隔符或目录穿越）: {raw_name!r}"
+    candidate = (base_dir / raw_name).resolve()
+    try:
+        candidate.relative_to(base_dir.resolve())
+    except ValueError:
+        return None, f"文件路径越出发布包目录: {raw_name!r}"
+    return candidate, None
+
+
+def parse_strict_int(val: Any) -> Optional[int]:
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    return None
+
+
 def parse_image_size(path: Path) -> Tuple[int, int, str]:
-    """纯标准库解析 PNG / JPEG / WebP 宽高。"""
+    """纯标准库解析 PNG / JPEG / WebP 宽高（含 JPEG 畸形长度防死循环 DoS 保护）。"""
     data = path.read_bytes()
     if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) >= 24:
         w, h = struct.unpack(">II", data[16:24])
         return int(w), int(h), "png"
 
     if data.startswith(b"\xff\xd8"):
+        n = len(data)
         i = 2
-        while i + 9 < len(data):
+        while i < n:
+            # 查找下一个 0xFF marker 起始字节
             if data[i] != 0xFF:
+                raise ValueError("JPEG 帧结构损坏（预期 0xFF marker）")
+            # 跳过连续 0xFF 填充字节
+            while i < n and data[i] == 0xFF:
+                i += 1
+            if i >= n:
                 break
-            marker = data[i + 1]
-            i += 2
-            if marker in (0xD8, 0xD9):
+            marker = data[i]
+            i += 1
+            if marker == 0xD9 or marker == 0xDA:  # EOI 或 SOS（图像数据段开始）
+                break
+            if marker in JPEG_NO_LEN_MARKERS:
                 continue
+            if i + 2 > n:
+                raise ValueError("JPEG 段长度字段截断")
             seg_len = struct.unpack(">H", data[i : i + 2])[0]
-            if marker in (0xC0, 0xC1, 0xC2):
+            if seg_len < 2 or i + seg_len > n:
+                raise ValueError(f"JPEG 段长度非法: {seg_len}（防死循环/越界）")
+            if marker in JPEG_SOF_MARKERS:
+                if seg_len < 7 or i + 7 > n:
+                    raise ValueError("JPEG SOF 段截断")
                 h, w = struct.unpack(">HH", data[i + 3 : i + 7])
                 return int(w), int(h), "jpeg"
             i += seg_len
@@ -88,17 +139,19 @@ def check_cover(cover_path: Path) -> Tuple[Optional[Dict[str, Any]], List[str]]:
         return None, [f"封面文件不存在: {cover_path}"]
     size_bytes = cover_path.stat().st_size
     if size_bytes == 0 or size_bytes > MAX_COVER_BYTES:
-        return None, [f"封面体积异常: {size_bytes:,} B（允许 1..{MAX_COVER_BYTES:,} B）"]
+        return None, [f"封面体积异常: {size_bytes:,} B（允许 1..{MAX_COVER_BYTES:,} B = 2 MiB）"]
     try:
         w, h, fmt = parse_image_size(cover_path)
     except ValueError as exc:
         return None, [str(exc)]
 
-    if w < 120 or h < 160:
-        errors.append(f"封面分辨率过小: {w}×{h}（至少 120×160）")
+    if w < MIN_COVER_W or h < MIN_COVER_H:
+        errors.append(f"封面分辨率过小: {w}×{h}（至少 {MIN_COVER_W}×{MIN_COVER_H}）")
     ratio = w / h if h else 0.0
-    if abs(ratio - 0.75) > ASPECT_TOLERANCE:
-        errors.append(f"封面宽高比必须为 3:4 竖版，当前 {w}×{h}（比例 {ratio:.3f}）")
+    if abs(ratio - TARGET_ASPECT_RATIO) > ASPECT_TOLERANCE:
+        errors.append(
+            f"封面宽高比必须为 {TARGET_ASPECT_LABEL} 横版，当前 {w}×{h}（比例 {ratio:.3f}）"
+        )
     if errors:
         return None, errors
     return (
@@ -109,7 +162,7 @@ def check_cover(cover_path: Path) -> Tuple[Optional[Dict[str, Any]], List[str]]:
             "height": h,
             "size_bytes": size_bytes,
             "sha256": sha256_file(cover_path),
-            "aspect_ratio": "3:4",
+            "aspect_ratio": TARGET_ASPECT_LABEL,
         },
         [],
     )
@@ -149,7 +202,6 @@ def validate_meta_fields(meta: Dict[str, Any]) -> List[str]:
         if not val:
             errors.append(f"缺失必填字段: {field_name}")
 
-    # 检查玩家向文案不含工程黑话
     for field_name in ("description", "instructions"):
         text = str(meta.get(field_name, ""))
         for pat in JARGON_PATTERNS:
@@ -175,6 +227,9 @@ def pack_package(
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         return 1, [f"meta JSON 解析失败: {exc}"]
+
+    if not isinstance(meta, dict):
+        return 1, ["meta 顶层必须是 JSON 对象"]
 
     errors.extend(validate_meta_fields(meta))
 
@@ -237,38 +292,92 @@ def verify_manifest(manifest_path: Path) -> Tuple[int, List[str]]:
     except json.JSONDecodeError as exc:
         return 1, [f"manifest JSON 解析失败: {exc}"]
 
+    if not isinstance(manifest, dict):
+        return 1, ["manifest 顶层必须是 JSON 对象"]
+
     errors: List[str] = []
     if manifest.get("schema_version") != 1:
         errors.append(f"schema_version 必须为 1（当前 {manifest.get('schema_version')!r}）")
     errors.extend(validate_meta_fields(manifest))
 
     base_dir = manifest_path.parent
-    fw = manifest.get("firmware") or {}
-    fw_name = fw.get("filename")
-    if not fw_name:
-        errors.append("manifest 缺少 firmware.filename")
+    fw = manifest.get("firmware")
+    if not isinstance(fw, dict):
+        errors.append("manifest 缺少有效的 firmware 对象")
     else:
-        fw_path = base_dir / fw_name
-        max_bytes = int(fw.get("max_bytes", MAX_APP_BYTES_DEFAULT))
-        fw_res = verify_firmware(fw_path, max_bytes=min(max_bytes, MAX_APP_BYTES_DEFAULT), manifest_path=manifest_path)
-        if not fw_res.ok:
-            errors.extend([f"固件校验失败: {e}" for e in fw_res.errors])
+        fw_path, path_err = is_safe_filename(base_dir, fw.get("filename"))
+        if path_err:
+            errors.append(f"firmware.filename {path_err}")
+        else:
+            assert fw_path is not None
+            max_bytes_raw = fw.get("max_bytes", MAX_APP_BYTES_DEFAULT)
+            max_bytes = parse_strict_int(max_bytes_raw)
+            if max_bytes is None or max_bytes <= 0 or max_bytes > MAX_APP_BYTES_DEFAULT:
+                errors.append(f"firmware.max_bytes 非法（须为 1..{MAX_APP_BYTES_DEFAULT} 整数）: {max_bytes_raw!r}")
+                max_bytes = MAX_APP_BYTES_DEFAULT
 
-    cover = manifest.get("cover") or {}
-    cover_name = cover.get("filename")
-    if not cover_name:
-        errors.append("manifest 缺少 cover.filename")
+            m_mode = fw.get("mode")
+            if m_mode not in ("app", "merged"):
+                errors.append(f"firmware.mode 必须为 'app' 或 'merged'，当前 {m_mode!r}")
+
+            m_chip = fw.get("chip_id")
+            if m_chip != "0x0009":
+                errors.append(f"firmware.chip_id 必须为 '0x0009'（ESP32-S3），当前 {m_chip!r}")
+
+            fw_res = verify_firmware(fw_path, max_bytes=max_bytes, manifest_path=manifest_path)
+            if not fw_res.ok:
+                errors.extend([f"固件校验失败: {e}" for e in fw_res.errors])
+            else:
+                if fw_res.mode != m_mode:
+                    errors.append(f"firmware.mode 与实际文件形态不符（manifest={m_mode}, actual={fw_res.mode}）")
+                m_size = parse_strict_int(fw.get("size_bytes"))
+                if m_size is None:
+                    errors.append(f"firmware.size_bytes 须为整数: {fw.get('size_bytes')!r}")
+                elif m_mode == "app" and m_size > MAX_APP_BYTES_DEFAULT:
+                    errors.append(f"mode=app 时 firmware.size_bytes 超过 {MAX_APP_BYTES_DEFAULT:,} B")
+                elif m_mode == "merged" and m_size > MAX_MERGED_BYTES:
+                    errors.append(f"mode=merged 时 firmware.size_bytes 超过 {MAX_MERGED_BYTES:,} B")
+                elif m_size != fw_res.file_bytes:
+                    errors.append(f"firmware.size_bytes 与文件字节数不符（manifest={m_size}, actual={fw_res.file_bytes}）")
+
+                m_app_bytes = parse_strict_int(fw.get("app_bytes"))
+                if m_app_bytes is None:
+                    errors.append(f"firmware.app_bytes 须为整数: {fw.get('app_bytes')!r}")
+                elif m_app_bytes > MAX_APP_BYTES_DEFAULT or m_app_bytes != fw_res.app_bytes:
+                    errors.append(
+                        f"firmware.app_bytes 异常（manifest={m_app_bytes}, actual={fw_res.app_bytes}）"
+                    )
+
+                m_app_sha = str(fw.get("app_sha256", "")).strip().lower()
+                if m_app_sha != fw_res.app_sha256:
+                    errors.append(
+                        f"firmware.app_sha256 不一致（manifest={m_app_sha}, actual={fw_res.app_sha256}）"
+                    )
+
+    cover = manifest.get("cover")
+    if not isinstance(cover, dict):
+        errors.append("manifest 缺少有效的 cover 对象")
     else:
-        cover_path = base_dir / cover_name
-        cover_info, cover_errs = check_cover(cover_path)
-        errors.extend(cover_errs)
-        if cover_info:
-            if cover.get("sha256") != cover_info["sha256"]:
-                errors.append(
-                    f"封面 SHA-256 不一致（manifest={cover.get('sha256')}, actual={cover_info['sha256']}）"
-                )
-            if cover.get("width") != cover_info["width"] or cover.get("height") != cover_info["height"]:
-                errors.append("封面宽高字段与实际文件不一致")
+        cover_path, c_err = is_safe_filename(base_dir, cover.get("filename"))
+        if c_err:
+            errors.append(f"cover.filename {c_err}")
+        else:
+            assert cover_path is not None
+            cover_info, cover_errs = check_cover(cover_path)
+            errors.extend(cover_errs)
+            if cover_info:
+                if cover.get("sha256") != cover_info["sha256"]:
+                    errors.append(
+                        f"封面 SHA-256 不一致（manifest={cover.get('sha256')}, actual={cover_info['sha256']}）"
+                    )
+                if cover.get("format") != cover_info["format"]:
+                    errors.append(f"封面格式字段与实际不符（manifest={cover.get('format')}, actual={cover_info['format']}）")
+                if cover.get("aspect_ratio") != TARGET_ASPECT_LABEL:
+                    errors.append(f"封面 aspect_ratio 必须为 {TARGET_ASPECT_LABEL}，当前 {cover.get('aspect_ratio')!r}")
+                if cover.get("size_bytes") != cover_info["size_bytes"]:
+                    errors.append("封面 size_bytes 字段与实际文件不一致")
+                if cover.get("width") != cover_info["width"] or cover.get("height") != cover_info["height"]:
+                    errors.append("封面宽高字段与实际文件不一致")
 
     if errors:
         return 1, errors

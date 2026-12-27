@@ -41,7 +41,7 @@ class CheckGlyphsTests(unittest.TestCase):
             void demo(void) {
                 ESP_LOGI("TAG", "日志缺字：饕餮");
                 printf("调试：麒麟\\n");
-                draw_text("你好 AICookie!");
+                draw_text("https://aicookie.cn 你好!");
             }
             """,
             encoding="utf-8",
@@ -49,12 +49,28 @@ class CheckGlyphsTests(unittest.TestCase):
         code, issues = check_glyphs([self.font], [src])
         self.assertEqual(code, 0, issues)
 
-    def test_missing_glyph_in_display_string_fails(self) -> None:
-        src = self.tmp / "miss.c"
-        src.write_text('void demo(void) { draw_text("你好饕餮"); }\n', encoding="utf-8")
+    def test_url_string_does_not_swallow_following_missing_glyph(self) -> None:
+        src = self.tmp / "url_miss.c"
+        src.write_text(
+            'void demo(void) { const char *u = "https://a.cn"; draw_text("饕"); }\n',
+            encoding="utf-8",
+        )
         code, issues = check_glyphs([self.font], [src])
         self.assertEqual(code, 1)
         self.assertTrue(any("U+9955" in i for i in issues), issues)
+
+    def test_missing_glyph_unicode_and_hex_escapes_fail(self) -> None:
+        src = self.tmp / "esc.c"
+        # \U00009955 and UTF-8 bytes \xE9\xA5\x95 both decode to U+9955 '饕'
+        src.write_text(
+            'void a(void) { draw_text("\\U00009955"); }\n'
+            'void b(void) { draw_text("\\xE9\\xA5\\x95"); }\n',
+            encoding="utf-8",
+        )
+        code, issues = check_glyphs([self.font], [src])
+        self.assertEqual(code, 1)
+        self.assertEqual(len(issues), 2, issues)
+        self.assertTrue(all("U+9955" in i for i in issues), issues)
 
     def test_lvgl_cmap_format_supported(self) -> None:
         lvgl = self.tmp / "lv_font.h"

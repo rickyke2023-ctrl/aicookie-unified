@@ -18,7 +18,7 @@ flowchart LR
 | L1 协作 | `AGENTS.zh_CN.md`、`skills/`、`tools/install_skills.py` | 相对软链、无逃逸、6 套技能齐备 |
 | L2 硬件与模板 | `firmware/bsp/`、`firmware/partitions/`、`templates/starter-m1/` | `board.json` + `kit.json` 唯一事实源、Bash 3.2 `${var}`、3s 超时保护 |
 | L3 门禁 | `verify_firmware.py`、`check_glyphs.py`、`check_repo.py` | `0x0009`、`0xE9`、段不重叠、`≤ 2.50 MB`、`0x8000` MD5 提取、字形覆盖、敏感词与死链 |
-| L4 预览与发布 | `simulator/`、`publisher/build_package.py` | `manifest.schema.json`、`board_compat`、`min_launcher_ver`、3:4 封面、SHA-256、去黑话 |
+| L4 预览与发布 | `simulator/`、`publisher/build_package.py` | `manifest.schema.json`、`board_compat`、`min_launcher_ver`、4:3 封面、SHA-256、去黑话 |
 | L5 飞轮 | `docs/reference/`、`skills/plays-archive/` | 纯文本档案，不含 `.bin` 与封面图 |
 
 ## 架构取舍：多玩法位 Launcher vs 单游戏全片 Recovery

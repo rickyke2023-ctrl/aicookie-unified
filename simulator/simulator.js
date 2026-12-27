@@ -149,20 +149,38 @@
         ["兼容机型", Array.isArray(m.board_compat) ? m.board_compat.join(", ") : "-"],
         ["最低 Launcher", m.min_launcher_ver || "-"],
       ];
-      kvGrid.innerHTML = kvItems
-        .map(([k, v]) => `<div class="kv-item"><span class="kv-label">${k}</span><span class="kv-val">${v}</span></div>`)
-        .join("");
+      kvGrid.replaceChildren();
+      kvItems.forEach(([k, v]) => {
+        const item = document.createElement("div");
+        item.className = "kv-item";
+        const label = document.createElement("span");
+        label.className = "kv-label";
+        label.textContent = k;
+        const val = document.createElement("span");
+        val.className = "kv-val";
+        val.textContent = String(v);
+        item.append(label, val);
+        kvGrid.appendChild(item);
+      });
 
-      const keysObj = m.keys || {};
-      keyGuide.innerHTML = Object.entries(keysObj)
-        .map(([k, v]) => `<li><strong>${k}</strong>：${v}</li>`)
-        .join("");
+      const keysObj = m.keys && typeof m.keys === "object" ? m.keys : {};
+      keyGuide.replaceChildren();
+      Object.entries(keysObj).forEach(([k, v]) => {
+        const li = document.createElement("li");
+        const strong = document.createElement("strong");
+        strong.textContent = String(k);
+        li.append(strong, document.createTextNode(`：${String(v)}`));
+        keyGuide.appendChild(li);
+      });
 
       if (payload.ok) {
-        chip.textContent = "契约通过";
+        const hasFw = Boolean(payload.summary && payload.summary.has_firmware_block);
+        chip.textContent = hasFw ? "契约通过" : "元信息通过";
         chip.className = "status-chip";
         valOut.className = "val-ok";
-        valOut.textContent = `校验通过：${m.id} v${m.version} · 已对齐 ESP32-S3（0x0009）与 content_format=2。`;
+        valOut.textContent = hasFw
+          ? `校验通过：${m.id} v${m.version} · 已校验 ESP32-S3（0x0009）与 content_format=2。`
+          : `元信息校验通过：${m.id} v${m.version}（content_format=2；未附带固件，ESP32-S3 芯片校验将在打包时执行）。`;
       } else {
         chip.textContent = "校验失败";
         chip.className = "status-chip fail";
