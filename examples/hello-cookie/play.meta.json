@@ -1,0 +1,21 @@
+{
+  "content_format": 2,
+  "id": "hello-cookie",
+  "title": "像素时钟",
+  "version": "0.1.0",
+  "author": "aicookie-core",
+  "category": "效率与工具",
+  "board_compat": ["m1-121-ips", "m1-120-tn"],
+  "min_launcher_ver": "1.2.0",
+  "description": "装进口袋的清爽像素计时器。按一下就能开始专注倒数或正计时，还能随手换三种护眼配色。",
+  "instructions": "按 A 键开始或暂停，按 B 键清零重置；按上/下方向键切换 1x/2x/4x 计时倍速；按左/右方向键切换三种屏幕配色；同时按住辅助键 1 和 2 约 1.5 秒返回桌面。",
+  "changelog": "首个统一架构示例版本，新增三种配色与倍速切换。",
+  "keys": {
+    "A": "开始/暂停",
+    "B": "重置",
+    "UP": "加速倍率",
+    "DOWN": "减速倍率",
+    "LEFT": "上一配色",
+    "RIGHT": "下一配色"
+  }
+}

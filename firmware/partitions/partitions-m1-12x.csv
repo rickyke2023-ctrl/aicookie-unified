@@ -1,0 +1,17 @@
+# M1 1.2.x · 16 MiB 量产布局（14 项，每个玩法位配独立 100 KiB save_N）
+# 来源基准：AICookie-M1-Firmware/sdk/m1/partitions.csv（2026-12-26）
+# Name,         Type, SubType,  Offset,    Size,     Flags
+nvs,            data, nvs,      0x9000,    0x6000,
+otadata,        data, ota,      0xf000,    0x2000,
+phy_init,       data, phy,      0x11000,   0x1000,
+factory,        app,  factory,  0x20000,   0x300000,
+assets,         data, fat,      0x320000,  0x100000,
+game_0,         app,  ota_0,    0x420000,  0x2d7000,
+save_0,         data, 0x40,     0x6f7000,  0x19000,
+game_1,         app,  ota_1,    0x710000,  0x2d7000,
+save_1,         data, 0x40,     0x9e7000,  0x19000,
+game_2,         app,  ota_2,    0xa00000,  0x2d7000,
+save_2,         data, 0x40,     0xcd7000,  0x19000,
+game_3,         app,  ota_3,    0xcf0000,  0x2d7000,
+save_3,         data, 0x40,     0xfc7000,  0x19000,
+coredump,       data, coredump, 0xfe0000,  0x20000,

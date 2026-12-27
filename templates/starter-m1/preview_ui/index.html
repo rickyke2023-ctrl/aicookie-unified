@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>__PLAY_NAME__ · __SHA8__ · AICookie 预览</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background: #141517; color: #f1f3f5; display: grid; place-items: center; min-height: 100vh; }
+    .card { width: min(92vw, 440px); padding: 20px; border: 1px solid #2b2e33; border-radius: 16px; background: #1d1f23; }
+    h1 { margin: 0 0 6px; font-size: 18px; }
+    #status { margin: 0 0 16px; font-size: 13px; color: #9ea4ad; word-break: break-all; }
+    canvas { width: 100%; height: auto; border-radius: 10px; background: #0c0d0f; border: 1px solid #30343b; image-rendering: pixelated; }
+    .actions { display: flex; gap: 10px; margin-top: 14px; }
+    button { border: 0; border-radius: 10px; padding: 10px 14px; font-weight: 600; cursor: pointer; }
+    #build-info-btn { background: #1f9d63; color: #fff; }
+    #refresh-btn { background: #2c3037; color: #e9ecef; }
+    dialog { max-width: min(90vw, 420px); background: #1d1f23; color: #f1f3f5; border: 1px solid #3a3f47; border-radius: 12px; }
+    code { display: block; padding: 10px; border-radius: 8px; background: #0f1114; color: #8ce99a; word-break: break-all; }
+  </style>
+</head>
+<body data-work="__PLAY_NAME__" data-sha="__SHA8__" data-build-cmd="__BUILD_CMD__">
+  <main class="card">
+    <h1 id="title">__PLAY_NAME__</h1>
+    <p id="status">__PLAY_NAME__ · __SHA8__ · 本地源码试玩</p>
+    <canvas id="screen" width="320" height="240" aria-label="AICookie 320x240 预览屏"></canvas>
+    <div class="actions">
+      <button id="build-info-btn" type="button">出包说明（M1）</button>
+      <button id="refresh-btn" type="button">刷新一帧</button>
+    </div>
+  </main>
+  <dialog id="build-dlg">
+    <h3>生成 M1 应用包</h3>
+    <p>本预览仅为电脑主机试玩，不包含真机验收。请在终端执行：</p>
+    <code id="build-cmd-box">__BUILD_CMD__</code>
+    <p><button id="close-dlg" type="button">关闭</button></p>
+  </dialog>
+  <script src="/preview.js"></script>
+</body>
+</html>

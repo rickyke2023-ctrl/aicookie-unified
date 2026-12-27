@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AICookie 本地预览器 · 320×240</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="workspace">
+    <section class="device-stage" aria-label="AICookie 掌机预览">
+      <header class="stage-head">
+        <span class="dot-badge"></span>
+        <span class="brand">AICOOKIE</span>
+        <span class="meta-pill" id="meta-pill">320×240 · M1 V1.1 · 11 键</span>
+      </header>
+
+      <div class="shell-wrap">
+        <div class="side-keys" aria-label="系统侧键与电源键">
+          <button type="button" class="side-btn" data-key="VOL_UP" title="侧键 1：音量+">V+</button>
+          <button type="button" class="side-btn" data-key="VOL_DOWN" title="侧键 2：音量-">V-</button>
+          <button type="button" class="side-btn power-btn" data-key="POWER" title="电源键（系统保留）">PWR</button>
+        </div>
+
+        <div class="handheld">
+          <div class="bezel">
+            <canvas id="lcd" width="320" height="240" aria-label="掌机 320x240 液晶屏幕"></canvas>
+          </div>
+
+          <div class="controls-row">
+            <div class="dpad" aria-label="四向方向键">
+              <button type="button" class="key d-up" data-key="UP" aria-label="上">▲</button>
+              <button type="button" class="key d-left" data-key="LEFT" aria-label="左">◀</button>
+              <div class="d-center"></div>
+              <button type="button" class="key d-right" data-key="RIGHT" aria-label="右">▶</button>
+              <button type="button" class="key d-down" data-key="DOWN" aria-label="下">▼</button>
+            </div>
+
+            <div class="aux-keys" aria-label="辅助键">
+              <button type="button" class="key aux-btn" data-key="F1">F1</button>
+              <button type="button" class="key aux-btn" data-key="F2">F2</button>
+              <span class="aux-hint">同按 1.5s 返回</span>
+            </div>
+
+            <div class="ab-keys" aria-label="A/B 动作键">
+              <button type="button" class="key round-btn btn-b" data-key="B">B</button>
+              <button type="button" class="key round-btn btn-a" data-key="A">A</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p class="disclaimer">本地预览仅校验交互与契约；真机 ESP32-S3（IPS/TN）显示、声音与退出仍标记为 <strong>Unverified</strong>。</p>
+    </section>
+
+    <aside class="inspector" aria-label="玩法信息与契约核验">
+      <div class="panel">
+        <div class="panel-title-row">
+          <h1 id="play-title">加载玩法中…</h1>
+          <span class="status-chip" id="manifest-chip">校验中</span>
+        </div>
+        <p class="play-desc" id="play-desc">正在读取本地 play.meta.json / manifest.json…</p>
+        <div class="kv-grid" id="kv-grid"></div>
+      </div>
+
+      <div class="panel">
+        <h2>按键与状态日志</h2>
+        <ul class="key-list" id="key-guide"></ul>
+        <div class="event-log" id="event-log">就绪：点击屏幕下方实体键，或用方向键 / Space(A) / Z(B) 试玩。</div>
+      </div>
+
+      <div class="panel">
+        <h2>Manifest 强校验结果</h2>
+        <div id="validation-output" class="val-ok">等待 /api/manifest…</div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/simulator.js"></script>
+</body>
+</html>

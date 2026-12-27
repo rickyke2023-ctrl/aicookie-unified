@@ -1,0 +1,9 @@
+{
+  "note": "回放仅校验当帧新输出，静止帧不要强写 text 断言。",
+  "frames": [
+    { "ms": 0,   "pressed": [],        "expect_text": ["AICookie Starter", "COUNT 0"] },
+    { "ms": 100, "pressed": ["A"],     "expect_text": ["COUNT 1"] },
+    { "ms": 200, "pressed": ["RIGHT"], "expect_rect_x": 128 },
+    { "ms": 300, "pressed": ["B"],     "expect_text": ["COUNT 0"] }
+  ]
+}

@@ -1,0 +1,32 @@
+# 系统与构建产物
+.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.o
+*.so
+*.dylib
+*.exe
+builds/
+build/
+dist/
+out/
+local/
+.aicookie/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# 敏感配置与个人草稿
+.env
+.env.*
+*.pem
+*.key
+*.p12
+~/.config/
+
+# 临时测试与缓存
+*.tmp
+*.log
+*.swp
+.worktrees/

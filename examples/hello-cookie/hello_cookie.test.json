@@ -1,0 +1,11 @@
+{
+  "note": "仅检查当帧渲染结果；覆盖启动、开始计时、倍速、主题切换与 B 重置。",
+  "frames": [
+    { "ms": 0,    "pressed": [],        "expect_text": ["像素时钟", "已暂停", "00:00", "倍速 1x"] },
+    { "ms": 1000, "pressed": ["A"],     "expect_text": ["运行中", "00:00"] },
+    { "ms": 4000, "pressed": [],        "expect_text": ["运行中", "00:03"] },
+    { "ms": 4000, "pressed": ["UP"],    "expect_text": ["倍速 2x"] },
+    { "ms": 6000, "pressed": ["RIGHT"], "expect_text": ["00:07", "深空灰"] },
+    { "ms": 6500, "pressed": ["B"],     "expect_text": ["已暂停", "00:00"] }
+  ]
+}
