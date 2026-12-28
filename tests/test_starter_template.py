@@ -32,6 +32,40 @@ class StarterTemplateTests(unittest.TestCase):
         main_cmake = (starter / "main" / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn("../../../firmware/bsp", main_cmake)
         self.assertTrue((starter / "main" / "../../../firmware/bsp").resolve().is_dir())
+        self.assertTrue((starter / "main" / "aicookie_m1_adapter.c").is_file())
+        self.assertIn("aicookie_m1_adapter.c", main_cmake)
+        self.assertIn("game_sdk", main_cmake)
+
+        top_cmake = (starter / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn("EXTRA_COMPONENT_DIRS", top_cmake)
+        self.assertIn("../../firmware/components", top_cmake)
+        self.assertIn("AICOOKIE_LCD_JD9853_IPS=1", top_cmake)
+        self.assertIn("AICOOKIE_LCD_JD9853_TN=1", top_cmake)
+
+    def test_game_sdk_component_complete(self) -> None:
+        sdk_dir = ROOT / "firmware" / "components" / "game_sdk"
+        expected = (
+            "CMakeLists.txt",
+            "UPSTREAM.md",
+            "board_pins.h",
+            "game_display.c",
+            "game_display.h",
+            "game_keys.c",
+            "game_keys.h",
+            "jd9853_ips.h",
+            "jd9853_tn.h",
+            "launcher_battery.c",
+            "launcher_battery.h",
+            "launcher_boot.c",
+            "launcher_boot.h",
+            "launcher_config.h",
+            "launcher_eeprom.c",
+            "launcher_eeprom.h",
+            "launcher_lcd.c",
+            "launcher_lcd.h",
+        )
+        for name in expected:
+            self.assertTrue((sdk_dir / name).is_file(), f"缺失 game_sdk 文件: {name}")
 
     def test_fast_build_requires_cmake_and_start_bin_validates_source_arg(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -1,6 +1,6 @@
 # AICookie M1 BSP 契约（唯一事实源快照）
 
-本目录记录 `WLX-TMDCJ-M1 V1.1` 的已核验板级引脚、屏幕面板差异与接口头文件契约。上游权威维护仓为 `AICookie-Go/AICookie-M1-Firmware`（标签 `game-sdk-v0.2.0`，2026-12-26 快照）。
+本目录记录 `WLX-TMDCJ-M1 V1.1` 的已核验板级引脚、屏幕面板差异与接口头文件契约。上游权威维护仓为 `AICookie-Go/AICookie-Workshop`（`v0.6.0` / `game-sdk-v0.2.0`，MIT 协议）。本仓 `firmware/components/game_sdk/` 已完整接入公开 `game-sdk-v0.2.0` 驱动组件，并通过 ESP-IDF 6.0.1 CI 真实 `.bin` 编译与门禁校验；实体样机烧录签收待插真机。
 
 > **高危提示**：早期 `aicookie-starter` / `aicookie-launcher-s3` 曾使用 `ST7789` 草案引脚（`SCLK=12, MOSI=11, CS=10, DC=9, UP=21...`），与量产 M1 完全冲突，混用必导致黑屏与按键失灵。一律以本目录头文件与 `board.json` 为准。
 

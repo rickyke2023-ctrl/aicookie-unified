@@ -123,6 +123,20 @@ if [[ -n "${SOURCE_OVERRIDE}" ]]; then
   if [[ ! -f "${WORK_PROJ}/CMakeLists.txt" ]]; then
     mkdir -p "${WORK_PROJ}"
     cp -R "${PROJECT_DIR}/." "${WORK_PROJ}/"
+  else
+    # 增量同步模板结构文件，绝不 rm -rf 破坏构建缓存与标记文件
+    mkdir -p "${WORK_PROJ}/main"
+    for tpl_file in \
+      "CMakeLists.txt" \
+      "sdkconfig.defaults" \
+      "play.h" \
+      "main/CMakeLists.txt" \
+      "main/app_main.c" \
+      "main/aicookie_m1_adapter.c"; do
+      if [[ -f "${PROJECT_DIR}/${tpl_file}" ]]; then
+        cp "${PROJECT_DIR}/${tpl_file}" "${WORK_PROJ}/${tpl_file}"
+      fi
+    done
   fi
   cp "${SOURCE_OVERRIDE}" "${WORK_PROJ}/main/play.c"
   BUILD_PROJ="${WORK_PROJ}"
@@ -140,7 +154,7 @@ if [[ -d "${BUILD_PROJ}/managed_components" ]]; then
 fi
 
 printf '开始增量构建（profile=%s, cache=%s）...\n' "${PROFILE}" "${CACHE_DIR}"
-idf.py -C "${BUILD_PROJ}" -B "${CACHE_DIR}" -D "AICOOKIE_PROFILE=${PROFILE}" build
+idf.py -C "${BUILD_PROJ}" -B "${CACHE_DIR}" -D "IDF_TARGET=esp32s3" -D "SDKCONFIG=${CACHE_DIR}/sdkconfig" -D "AICOOKIE_PROFILE=${PROFILE}" build
 
 # 从 ESP-IDF project_description.json 精确读取 app_bin，排除 ota_data_initial.bin 等干扰产物
 APP_BIN="$(python3 - "${CACHE_DIR}" <<'PY'

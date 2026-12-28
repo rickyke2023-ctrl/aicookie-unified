@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-gates:
+    name: local-gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify skills and run local CI gates
+        run: |
+          python3 tools/install_skills.py --check
+          ./tools/run_ci.sh
+
+  esp32s3-build:
+    name: esp32s3-build
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.0.1
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure safe directory and build 3 M1 firmwares
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          . "${IDF_PATH}/export.sh"
+
+          mkdir -p reports
+          rm -rf builds/*
+
+          echo "### ESP-IDF 6.0.1 M1 Firmware Build Summary" >> "${GITHUB_STEP_SUMMARY}"
+          echo "" >> "${GITHUB_STEP_SUMMARY}"
+          echo "| Target | Profile | Binary | Bytes | SHA-256 |" >> "${GITHUB_STEP_SUMMARY}"
+          echo "| --- | --- | --- | ---: | --- |" >> "${GITHUB_STEP_SUMMARY}"
+
+          build_and_verify() {
+            local label="$1"
+            local profile="$2"
+            local report_file="$3"
+            shift 3
+            rm -rf builds/*
+            ./tools/fast-build.sh --profile "${profile}" --max-bytes 2400000 "$@"
+            local bin_path
+            bin_path="$(find builds -name '*.bin' -type f | head -n 1)"
+            if [[ -z "${bin_path}" || ! -f "${bin_path}" ]]; then
+              echo "ERROR: No .bin produced for ${label}" >&2
+              exit 1
+            fi
+            python3 tools/verify_firmware.py "${bin_path}" --max-bytes 2400000 --json > "reports/${report_file}"
+            echo "=== REPORT ${label} ==="
+            cat "reports/${report_file}"
+            python3 - "${label}" "${profile}" "${bin_path}" "reports/${report_file}" >> "${GITHUB_STEP_SUMMARY}" <<'PY'
+          import json, sys
+          from pathlib import Path
+          label, profile, bin_path, report_path = sys.argv[1:5]
+          data = json.loads(Path(report_path).read_text(encoding="utf-8"))
+          size_bytes = data.get("file_bytes", data.get("app_bytes", "?"))
+          sha256 = data.get("file_sha256", data.get("app_sha256", "?"))
+          print(f"| {label} | `{profile}` | `{Path(bin_path).name}` | {size_bytes} | `{sha256}` |")
+          PY
+          }
+
+          build_and_verify "starter-m1-ips" "m1-121-ips" "starter-m1-ips.json"
+          build_and_verify "starter-m1-tn" "m1-120-tn" "starter-m1-tn.json"
+          build_and_verify "hello-cookie-ips" "m1-121-ips" "hello-cookie-ips.json" --source examples/hello-cookie/hello_cookie.c
+
+      - name: Upload firmware verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32s3-build-reports
+          path: reports/*.json
+          retention-days: 7
+          if-no-files-found: warn

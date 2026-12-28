@@ -2,7 +2,7 @@
 
 面向创作者、硬件工程师与 AI 编码助手的 **AICookie 统一仓原型**——1:1 参照 `FoloToy/ai-passport` 的 5 层协作与门禁架构，将此前分散在 `AICookie-Go` 组织 9 个仓库中的开发规范、技能、BSP 契约、M1 模板、本地预览器、发布打包器与机器门禁收拢进单一可验证骨架。
 
-> **当前定位**：本地架构验证与 **周一（12/28）仓库整合拍板原型**。未创建或推送任何 GitHub 远端；不替代私有后端/小程序/量产 Launcher 主工程与私钥。
+> **当前定位**：个人公开原型仓 [`rickyke2023-ctrl/aicookie-unified`](https://github.com/rickyke2023-ctrl/aicookie-unified)（供团队与 AI 审阅挑刺，拍板后再转正 `AICookie-Go/AICookie`）。已接入公开 MIT `game-sdk-v0.2.0` 组件并通过 ESP-IDF 6.0.1 CI 真实 `.bin` 编译与门禁校验；实体样机烧录签收待插真机。不替代私有后端/小程序/量产 Launcher 主工程与私钥。
 
 ## 五层架构总览
 
