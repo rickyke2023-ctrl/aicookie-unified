@@ -95,7 +95,7 @@ class StarterTemplateTests(unittest.TestCase):
         self.assertTrue(hello.read_text(encoding="utf-8").startswith('#include "play.h"'))
 
         work_proj = ROOT / ".aicookie" / "work-m1-121-ips-starter-m1"
-        cache_dir = ROOT / ".aicookie" / "build-cache" / "m1-121-ips-starter-m1"
+        cache_dir = ROOT / ".aicookie" / "build-cache" / "m1-121-ips-starter-m1-src"
         had_work = work_proj.exists()
         had_cache = cache_dir.exists()
         created_builds: list[Path] = []

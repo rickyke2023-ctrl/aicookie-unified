@@ -83,7 +83,11 @@ if [[ ! -f "${REPO_ROOT}/tools/verify_firmware.py" ]]; then
 fi
 
 SLUG="$(basename "${PROJECT_DIR}")"
-CACHE_DIR="${REPO_ROOT}/.aicookie/build-cache/${PROFILE}-${SLUG}"
+if [[ -n "${SOURCE_OVERRIDE}" ]]; then
+  CACHE_DIR="${REPO_ROOT}/.aicookie/build-cache/${PROFILE}-${SLUG}-src"
+else
+  CACHE_DIR="${REPO_ROOT}/.aicookie/build-cache/${PROFILE}-${SLUG}"
+fi
 IDF_FOUND=0
 if command -v idf.py >/dev/null 2>&1; then
   IDF_FOUND=1
